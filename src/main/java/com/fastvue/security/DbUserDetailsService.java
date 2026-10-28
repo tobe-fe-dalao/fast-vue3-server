@@ -49,6 +49,7 @@ public class DbUserDetailsService implements UserDetailsService {
                 "active".equals(user.getStatus()),
                 roleCodes,
                 permissionCodes,
-                authorities);
+                authorities,
+                user.getSessionVersion());
     }
 }

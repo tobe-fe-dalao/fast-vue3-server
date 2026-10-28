@@ -4,7 +4,7 @@
 
 Fast Vue3 的 Java 後端，提供共用 `/api/v1` 契約。
 
-技術基線為 Java 21、Spring Boot 4.0.9、Spring MVC/Security、MyBatis-Plus、PostgreSQL 16、Redis 7、Flyway、JUnit 6 與 Testcontainers。保留 `module/<領域>/{api,service,persistence}`，Controller 回傳 DTO，Service 管理業務與交易。
+後端使用 Java 21、Spring Boot 4、PostgreSQL 與 Redis。
 
 [Documentation](https://tobe-fe-dalao.github.io/fast-vue3-site/zh-TW/server/) · [Configuration](https://tobe-fe-dalao.github.io/fast-vue3-site/zh-TW/server/guide/configuration) · [API contracts](https://tobe-fe-dalao.github.io/fast-vue3-site/zh-TW/server/api/contracts)
 
@@ -30,23 +30,16 @@ set +a
 - Swagger: `http://localhost:8080/swagger-ui.html` (development)
 - Development only: `admin / admin123`
 
+開發環境允許來自 `localhost` 和 `127.0.0.1` 的前端請求。
+
 ## 建置與測試
 
 ```bash
-./mvnw spotless:apply
-./mvnw spotless:check checkstyle:check
-./mvnw -DskipTests test-compile pmd:check spotbugs:check
 ./mvnw test
 ./mvnw clean verify
 ```
 
-工具分工：Spotless 3.10.4 使用 google-java-format 1.28.0 的 AOSP 4 空格風格整理格式與匯入；Checkstyle 保留專案基本規範；PMD 外掛 3.28.0（PMD 7.17.0）檢查主程式與測試的資源管理、未使用程式碼及認知複雜度（方法門檻 25）；SpotBugs 4.10.5.0 以預設信賴門檻分析正式程式的位元碼；Error Prone 2.43.0 在 Java 21 編譯時執行設定中的 21 項錯誤規則，與既有 Lombok/MapStruct 處理器共存。
-
-`validate` 執行格式與 Checkstyle 檢查，主程式及測試編譯時執行 Error Prone，`verify` 執行 PMD/SpotBugs。建置只檢查，格式修正須明確執行 `spotless:apply`。上述靜態檢查無需 Docker，產生的程式碼不納入分析。規則位於 `config/`；CI 歸檔 `target/checkstyle-result.xml`、`target/pmd.xml`、`target/spotbugsXml.xml`。
-
-排除規則限定類型、方法與告警：保留既有請求／回應 DTO 的集合參照約定，僅排除明列類型的集合暴露告警；共用 Spring Bean 建構子的參照、已驗證請求 ID 的回應標頭、CORS 條件防禦性複製均有個別說明。PMD 認可 `finally` 中的執行緒池關閉；純 Mockito JDBC 測試替身僅局部排除資源關閉告警。其他空值、資源與缺陷檢測持續啟用。
-
-`test-compile` 僅檢查主程式與測試程式的編譯型別；未檢查轉換、原始泛型、過時 API 警告及 MapStruct 目標欄位遺漏會使編譯失敗。`test` 執行 JUnit/Mockito/MockMvc，無需 Docker。`clean verify` 另透過 Failsafe 執行 PostgreSQL/Redis 整合測試並打包；必須具備 Docker，環境缺少時會失敗，不再靜默略過。JaCoCo 將合併覆蓋率寫入 `target/site/jacoco/index.html` 與 `jacoco.xml`。本機驗證不代表遠端 CI 結果。
+`./mvnw test` 執行單元測試和 MVC 測試。`./mvnw clean verify` 也會執行靜態檢查，PostgreSQL 與 Redis 整合測試需要 Docker。
 
 ## Production
 

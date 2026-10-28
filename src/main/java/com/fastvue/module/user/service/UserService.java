@@ -145,13 +145,11 @@ public class UserService {
     public UserVO update(Long id, UpdateUserRequest request) {
         requireSystemAdministratorOwner(id);
         requireManageableAccount(id);
-        UserEntity entity = userMapper.selectById(id);
-        if (entity == null) {
-            throw new BusinessException(ErrorCode.USER_NOT_FOUND);
-        }
+        UserEntity entity = requireLockedUser(id);
 
         if (request.password() != null && !request.password().isBlank()) {
             entity.setPassword(passwordEncoder.encode(request.password()));
+            entity.setSessionVersion(entity.getSessionVersion() + 1);
         }
         if (request.nickname() != null) {
             entity.setNickname(request.nickname());
@@ -221,6 +219,13 @@ public class UserService {
         }
         userMapper.deleteById(id);
         userMapper.deleteUserRoles(id);
+    }
+
+    private UserEntity requireLockedUser(Long id) {
+        if (userMapper.lockById(id) == null) {
+            throw new BusinessException(ErrorCode.USER_NOT_FOUND);
+        }
+        return userMapper.selectById(id);
     }
 
     private boolean existsByUsername(String username) {

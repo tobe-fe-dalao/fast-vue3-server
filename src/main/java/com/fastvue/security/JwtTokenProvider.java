@@ -40,7 +40,11 @@ public final class JwtTokenProvider {
      * 生成 Access Token，载荷中包含用户 id 与用户名。
      */
     public String generateAccessToken(Long userId, String username) {
-        return buildToken(userId, username, "access", null, accessTokenTtlSeconds);
+        return generateAccessToken(userId, username, 0L);
+    }
+
+    public String generateAccessToken(Long userId, String username, long sessionVersion) {
+        return buildToken(userId, username, "access", null, accessTokenTtlSeconds, sessionVersion);
     }
 
     /**
@@ -49,13 +53,24 @@ public final class JwtTokenProvider {
      * @return {@link TokenPair}，其中 {@code jti} 用于 Redis 存储标识
      */
     public TokenPair generateRefreshToken(Long userId, String username) {
+        return generateRefreshToken(userId, username, 0L);
+    }
+
+    public TokenPair generateRefreshToken(Long userId, String username, long sessionVersion) {
         String jti = UUID.randomUUID().toString();
-        String token = buildToken(userId, username, "refresh", jti, refreshTokenTtlSeconds);
+        String token =
+                buildToken(
+                        userId, username, "refresh", jti, refreshTokenTtlSeconds, sessionVersion);
         return new TokenPair(jti, token);
     }
 
     private String buildToken(
-            Long userId, String username, String type, String jti, long ttlSeconds) {
+            Long userId,
+            String username,
+            String type,
+            String jti,
+            long ttlSeconds,
+            long sessionVersion) {
         Instant now = Instant.now();
         var builder =
                 Jwts.builder()
@@ -67,6 +82,7 @@ public final class JwtTokenProvider {
                         .claim("username", username)
                         .claim("tenantId", TenantContext.tenantId())
                         .claim("type", type)
+                        .claim("sessionVersion", sessionVersion)
                         .issuedAt(Date.from(now))
                         .expiration(Date.from(now.plusSeconds(ttlSeconds)));
         if (jti != null) {
@@ -93,6 +109,16 @@ public final class JwtTokenProvider {
             throw new io.jsonwebtoken.MalformedJwtException("Required identity claims are missing");
         }
         return claims;
+    }
+
+    /** Tokens issued before the session-version migration belong to version zero. */
+    public static long sessionVersion(Claims claims) {
+        if (!claims.containsKey("sessionVersion")) return 0L;
+        Long version = claims.get("sessionVersion", Long.class);
+        if (version == null || version < 0) {
+            throw new io.jsonwebtoken.MalformedJwtException("Invalid session version");
+        }
+        return version;
     }
 
     public long accessTokenTtlSeconds() {

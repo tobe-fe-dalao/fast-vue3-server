@@ -4,7 +4,7 @@
 
 Fast Vue3 の Java バックエンド。共有 `/api/v1` 契約を提供します。
 
-Java 21、Spring Boot 4.0.9、Spring MVC/Security、MyBatis-Plus、PostgreSQL 16、Redis 7、Flyway、JUnit 6、Testcontainers を使用します。`module/<domain>/{api,service,persistence}` を維持し、Controller は DTO を返し、Service が業務とトランザクションを管理します。
+API は Java 21 と Spring Boot 4 で動作し、PostgreSQL と Redis を使用します。
 
 [Documentation](https://tobe-fe-dalao.github.io/fast-vue3-site/ja/server/) · [Configuration](https://tobe-fe-dalao.github.io/fast-vue3-site/ja/server/guide/configuration) · [API contracts](https://tobe-fe-dalao.github.io/fast-vue3-site/ja/server/api/contracts)
 
@@ -30,23 +30,16 @@ set +a
 - Swagger: `http://localhost:8080/swagger-ui.html` (development)
 - Development only: `admin / admin123`
 
+開発時は `localhost` と `127.0.0.1` のフロントエンドからアクセスできます。
+
 ## ビルドとテスト
 
 ```bash
-./mvnw spotless:apply
-./mvnw spotless:check checkstyle:check
-./mvnw -DskipTests test-compile pmd:check spotbugs:check
 ./mvnw test
 ./mvnw clean verify
 ```
 
-役割分担：Spotless 3.10.4 は google-java-format 1.28.0 の AOSP（4 スペース）形式とインポート整理を担当します。Checkstyle は既存の基本規約を検査し、Maven PMD 3.28.0（PMD 7.17.0）は本体とテストのリソース管理、未使用コード、認知的複雑度（メソッドのしきい値 25）を検査します。SpotBugs 4.10.5.0 は既定の信頼度で本体のバイトコードを解析します。Error Prone 2.43.0 は Java 21 のコンパイル時に設定済みの 21 項目を検査し、Lombok/MapStruct と併用します。
-
-`validate` で形式と Checkstyle、本体・テストのコンパイル時に Error Prone、`verify` で PMD/SpotBugs を実行します。ビルドはソースを書き換えません。整形は `spotless:apply` で明示的に実行します。静的検査に Docker は不要で、生成コードは対象外です。ルールは `config/` にあり、CI は `target/checkstyle-result.xml`、`target/pmd.xml`、`target/spotbugsXml.xml` を保存します。
-
-除外は型、メソッド、警告種別を限定しています。列挙した既存のリクエスト／レスポンス DTO ではコレクション参照の扱いを維持し、共有 Spring Bean のコンストラクタ引数、検証済みリクエスト ID の応答ヘッダー、CORS の条件付き防御的コピーには個別の理由を記載しています。PMD は `finally` 内のスレッドプール停止を認識し、Mockito の JDBC テストダブルだけでリソース解放の警告を局所的に除外します。他の null、リソース、バグ検出は有効です。
-
-`test-compile` は本番コードとテストコードの型をコンパイル時に検査します。未検査変換、raw 型、非推奨 API の警告、MapStruct の変換先フィールドの対応漏れはコンパイルエラーになります。`test` は Docker なしで JUnit/Mockito/MockMvc を実行します。`clean verify` はさらに Failsafe で PostgreSQL/Redis の結合テストを実行して Jar を生成します。Docker が必須で、環境がない場合はスキップせず失敗します。JaCoCo の統合カバレッジは `target/site/jacoco/index.html` と `jacoco.xml` に出力されます。ローカル検証はリモート CI の結果を保証しません。
+`./mvnw test` は単体テストと MVC テストを実行します。`./mvnw clean verify` は静的解析も実行し、PostgreSQL と Redis の統合テストに Docker が必要です。
 
 ## Production
 

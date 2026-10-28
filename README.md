@@ -4,7 +4,7 @@
 
 Official Java backend for Fast Vue3, using a shared `/api/v1` contract.
 
-Java 21, Spring Boot 4.0.9, Spring MVC/Security, MyBatis-Plus, PostgreSQL 16, Redis 7, Flyway, JUnit 6 and Testcontainers. Modules stay in `module/<domain>/{api,service,persistence}`; controllers expose DTOs and services own transactions.
+The API runs on Java 21 with Spring Boot 4, PostgreSQL and Redis.
 
 [Documentation](https://tobe-fe-dalao.github.io/fast-vue3-site/en/server/) · [Configuration](https://tobe-fe-dalao.github.io/fast-vue3-site/en/server/guide/configuration) · [API contracts](https://tobe-fe-dalao.github.io/fast-vue3-site/en/server/api/contracts)
 
@@ -30,23 +30,16 @@ set +a
 - Swagger: `http://localhost:8080/swagger-ui.html` (development)
 - Development only: `admin / admin123`
 
+Development CORS allows local frontends on `localhost` and `127.0.0.1`.
+
 ## Build and test
 
 ```bash
-./mvnw spotless:apply
-./mvnw spotless:check checkstyle:check
-./mvnw -DskipTests test-compile pmd:check spotbugs:check
 ./mvnw test
 ./mvnw clean verify
 ```
 
-Tool responsibilities: Spotless 3.10.4 uses google-java-format 1.28.0 with AOSP four-space formatting and import cleanup; Checkstyle retains the project’s basic conventions; Maven PMD 3.28.0 (PMD 7.17.0) analyzes production and test resources, unused code and cognitive complexity (method threshold 25); SpotBugs 4.10.5.0 analyzes production bytecode at its default confidence threshold; Error Prone 2.43.0 enforces the 21 configured error checks during Java 21 compilation alongside Lombok/MapStruct.
-
-`validate` checks formatting and Checkstyle; production/test compilation runs Error Prone; `verify` runs PMD/SpotBugs. Builds never rewrite sources: run `spotless:apply` explicitly. Static checks do not require Docker and exclude generated code. Rules live in `config/`; CI archives `target/checkstyle-result.xml`, `target/pmd.xml`, and `target/spotbugsXml.xml`.
-
-Exclusions are limited to named types, methods and patterns: existing passive request/response collection ownership is preserved for the listed DTOs; shared Spring constructor dependencies, validated request-ID headers and conditional CORS defensive copies have individual explanations. PMD recognizes executor shutdown in `finally`; only the Mockito JDBC fixture suppresses resource-close warnings locally. Null, resource and other bug detection remain active elsewhere.
-
-`test-compile` checks production and test types without executing tests. Compilation fails on unchecked conversions, raw types, deprecated API warnings and unmapped MapStruct target fields. `test` runs JUnit/Mockito/MockMvc without Docker. `clean verify` additionally runs PostgreSQL/Redis integration tests through Failsafe and packages the executable jar; Docker is required and missing infrastructure fails verification instead of silently skipping tests. JaCoCo writes combined coverage to `target/site/jacoco/index.html` and `jacoco.xml`. Local checks do not establish remote CI results.
+`./mvnw test` runs unit and MVC tests. `./mvnw clean verify` also runs static checks and requires Docker for PostgreSQL and Redis integration tests.
 
 ## Production
 

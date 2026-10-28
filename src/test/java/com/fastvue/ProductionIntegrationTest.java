@@ -91,7 +91,7 @@ class ProductionIntegrationTest {
                         jdbc.queryForObject(
                                 "SELECT count(*) FROM flyway_schema_history WHERE success",
                                 Integer.class))
-                .isEqualTo(13);
+                .isEqualTo(14);
         for (String path :
                 List.of(
                         "/actuator/health",
@@ -524,6 +524,201 @@ class ProductionIntegrationTest {
 
     @Autowired com.fastvue.module.content.persistence.ArticleMapper articles;
     @Autowired com.fastvue.module.user.persistence.UserMapper users;
+
+    @Autowired com.fastvue.module.content.service.ArticleService articleService;
+
+    @Test
+    void concurrentArticleUpdatesRetainOtherCommittedFields() throws Exception {
+        authenticate();
+        var article = new com.fastvue.module.content.persistence.ArticleEntity();
+        article.setTenantId(1L);
+        article.setTitle("Original");
+        article.setStatus("draft");
+        articles.insert(article);
+        var written = new CountDownLatch(1);
+        var release = new CountDownLatch(1);
+        var started = new CountDownLatch(1);
+        var executor = Executors.newFixedThreadPool(2);
+        try {
+            var first =
+                    executor.submit(
+                            () ->
+                                    TenantContext.runAs(
+                                            1L,
+                                            false,
+                                            () -> {
+                                                new TransactionTemplate(transactionManager)
+                                                        .executeWithoutResult(
+                                                                status -> {
+                                                                    articleService.update(
+                                                                            article.getId(),
+                                                                            new com.fastvue.module
+                                                                                    .content.api
+                                                                                    .UpdateArticleRequest(
+                                                                                    "First title",
+                                                                                    null,
+                                                                                    null,
+                                                                                    null,
+                                                                                    null,
+                                                                                    null,
+                                                                                    null,
+                                                                                    null));
+                                                                    written.countDown();
+                                                                    try {
+                                                                        if (!release.await(
+                                                                                10,
+                                                                                TimeUnit.SECONDS))
+                                                                            throw new IllegalStateException(
+                                                                                    "writer timeout");
+                                                                    } catch (
+                                                                            InterruptedException
+                                                                                    ex) {
+                                                                        Thread.currentThread()
+                                                                                .interrupt();
+                                                                        throw new IllegalStateException(
+                                                                                ex);
+                                                                    }
+                                                                });
+                                                return null;
+                                            }));
+            assertThat(written.await(10, TimeUnit.SECONDS)).isTrue();
+            var second =
+                    executor.submit(
+                            () ->
+                                    TenantContext.runAs(
+                                            1L,
+                                            false,
+                                            () -> {
+                                                started.countDown();
+                                                return articleService.update(
+                                                        article.getId(),
+                                                        new com.fastvue.module.content.api
+                                                                .UpdateArticleRequest(
+                                                                null,
+                                                                null,
+                                                                null,
+                                                                null,
+                                                                null,
+                                                                null,
+                                                                "Second summary",
+                                                                null));
+                                            }));
+            assertThat(started.await(5, TimeUnit.SECONDS)).isTrue();
+            assertThatThrownBy(() -> second.get(200, TimeUnit.MILLISECONDS))
+                    .isInstanceOf(TimeoutException.class);
+            release.countDown();
+            first.get(10, TimeUnit.SECONDS);
+            second.get(10, TimeUnit.SECONDS);
+            var finalArticle = articles.selectById(article.getId());
+            assertThat(finalArticle.getTitle()).isEqualTo("First title");
+            assertThat(finalArticle.getSummary()).isEqualTo("Second summary");
+        } finally {
+            release.countDown();
+            executor.shutdownNow();
+        }
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void passwordChangeRevokesBothTokenTypesAndRollbackPreservesSessions() {
+        String username = "reset-" + UUID.randomUUID().toString().substring(0, 8);
+        var registered =
+                http.postForEntity(
+                        "/api/v1/auth/register",
+                        Map.of(
+                                "username",
+                                username,
+                                "password",
+                                "before-reset-password",
+                                "email",
+                                username + "@example.com"),
+                        Map.class);
+        Long id =
+                ((Number) ((Map<String, Object>) registered.getBody().get("data")).get("id"))
+                        .longValue();
+        var issued =
+                http.postForEntity(
+                        "/api/v1/auth/login",
+                        Map.of("username", username, "password", "before-reset-password"),
+                        Map.class);
+        var old = (Map<String, Object>) issued.getBody().get("data");
+        var adminHeaders = new HttpHeaders();
+        adminHeaders.setBearerAuth((String) login().get("accessToken"));
+        var userHeaders = new HttpHeaders();
+        userHeaders.setBearerAuth((String) old.get("accessToken"));
+        var failed =
+                http.exchange(
+                        "/api/v1/users/" + id,
+                        HttpMethod.PUT,
+                        new HttpEntity<>(
+                                Map.of(
+                                        "password",
+                                        "rollback-password",
+                                        "roleIds",
+                                        List.of(Long.MAX_VALUE)),
+                                adminHeaders),
+                        String.class);
+        assertThat(failed.getStatusCode().is4xxClientError()).isTrue();
+        assertThat(
+                        http.exchange(
+                                        "/api/v1/auth/me",
+                                        HttpMethod.GET,
+                                        new HttpEntity<>(userHeaders),
+                                        String.class)
+                                .getStatusCode())
+                .isEqualTo(HttpStatus.OK);
+        assertThat(
+                        jdbc.queryForObject(
+                                "SELECT session_version FROM sys_user WHERE id = ?",
+                                Long.class,
+                                id))
+                .isZero();
+        var changed =
+                http.exchange(
+                        "/api/v1/users/" + id,
+                        HttpMethod.PUT,
+                        new HttpEntity<>(Map.of("password", "after-reset-password"), adminHeaders),
+                        String.class);
+        assertThat(changed.getStatusCode()).isEqualTo(HttpStatus.OK);
+        assertThat(
+                        http.exchange(
+                                        "/api/v1/auth/me",
+                                        HttpMethod.GET,
+                                        new HttpEntity<>(userHeaders),
+                                        String.class)
+                                .getStatusCode())
+                .isEqualTo(HttpStatus.UNAUTHORIZED);
+        assertThat(
+                        http.postForEntity(
+                                        "/api/v1/auth/refresh",
+                                        Map.of("refreshToken", old.get("refreshToken")),
+                                        String.class)
+                                .getStatusCode())
+                .isEqualTo(HttpStatus.UNAUTHORIZED);
+        var fresh =
+                http.postForEntity(
+                        "/api/v1/auth/login",
+                        Map.of("username", username, "password", "after-reset-password"),
+                        Map.class);
+        assertThat(fresh.getStatusCode()).isEqualTo(HttpStatus.OK);
+        var tokens = (Map<String, Object>) fresh.getBody().get("data");
+        userHeaders.setBearerAuth((String) tokens.get("accessToken"));
+        assertThat(
+                        http.exchange(
+                                        "/api/v1/auth/me",
+                                        HttpMethod.GET,
+                                        new HttpEntity<>(userHeaders),
+                                        String.class)
+                                .getStatusCode())
+                .isEqualTo(HttpStatus.OK);
+        assertThat(
+                        http.postForEntity(
+                                        "/api/v1/auth/refresh",
+                                        Map.of("refreshToken", tokens.get("refreshToken")),
+                                        String.class)
+                                .getStatusCode())
+                .isEqualTo(HttpStatus.OK);
+    }
 
     @Test
     void articleJsonRoundTripsAndAuditTimestampChangesOnUpdate() {

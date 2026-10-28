@@ -51,7 +51,17 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         TenantContext.clear();
         try {
             try {
-                authenticate(request);
+                if (!authenticate(request)) {
+                    SecurityContextHolder.clearContext();
+                    TenantContext.clear();
+                    response.setStatus(HttpServletResponse.SC_UNAUTHORIZED);
+                    response.setHeader("WWW-Authenticate", "Bearer error=\"invalid_token\"");
+                    response.setContentType(MediaType.APPLICATION_JSON_VALUE);
+                    response.setCharacterEncoding("UTF-8");
+                    objectMapper.writeValue(
+                            response.getWriter(), ApiResponse.error(ErrorCode.UNAUTHORIZED));
+                    return;
+                }
             } catch (AuthenticationServiceException | DataAccessException ex) {
                 SecurityContextHolder.clearContext();
                 TenantContext.clear();
@@ -69,34 +79,38 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
         }
     }
 
-    private void authenticate(HttpServletRequest request) {
+    private boolean authenticate(HttpServletRequest request) {
         String header = request.getHeader("Authorization");
-        if (header == null || !header.startsWith("Bearer ")) return;
+        if (header == null) return true;
+        if (!header.regionMatches(true, 0, "Bearer ", 0, 7) || header.substring(7).isBlank())
+            return false;
         try {
             Claims claims = jwtTokenProvider.parse(header.substring(7));
-            if (!"access".equals(claims.get("type"))) return;
+            if (!"access".equals(claims.get("type"))) return false;
             Long tenantId = claims.get("tenantId", Long.class);
-            if (tenantId == null) return;
+            if (tenantId == null) return false;
             TenantEntity tenant = tenantMapper.selectById(tenantId);
             if (tenant == null
                     || !"active".equals(tenant.getStatus())
                     || tenant.getExpiredAt() != null
-                            && tenant.getExpiredAt().isBefore(OffsetDateTime.now())) return;
+                            && tenant.getExpiredAt().isBefore(OffsetDateTime.now())) return false;
             String username = claims.get("username", String.class);
-            if (username == null || SecurityContextHolder.getContext().getAuthentication() != null)
-                return;
+            if (username == null) return false;
             TenantContext.set(tenantId, false);
             UserDetails userDetails = userDetailsService.loadUserByUsername(username);
-            if (!userDetails.isEnabled()
-                    || userDetails instanceof LoginUser user
-                            && (!tenantId.equals(user.tenantId())
-                                    || !String.valueOf(user.id()).equals(claims.getSubject()))) {
+            if (!(userDetails instanceof LoginUser user)
+                    || !userDetails.isEnabled()
+                    || !userDetails.isAccountNonLocked()
+                    || !userDetails.isAccountNonExpired()
+                    || !userDetails.isCredentialsNonExpired()
+                    || !tenantId.equals(user.tenantId())
+                    || !String.valueOf(user.id()).equals(claims.getSubject())
+                    || user.sessionVersion() != JwtTokenProvider.sessionVersion(claims)) {
                 TenantContext.clear();
-                return;
+                return false;
             }
             boolean superAdmin =
-                    userDetails instanceof LoginUser user
-                            && Long.valueOf(1L).equals(user.id())
+                    Long.valueOf(1L).equals(user.id())
                             && Long.valueOf(1L).equals(user.tenantId())
                             && user.roles().contains("admin");
             TenantContext.set(tenantId, superAdmin);
@@ -106,8 +120,8 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
             authentication.setDetails(new WebAuthenticationDetailsSource().buildDetails(request));
             SecurityContextHolder.getContext().setAuthentication(authentication);
             request.setAttribute("requestTenantId", tenantId);
-            if (userDetails instanceof LoginUser user)
-                request.setAttribute("requestUserId", user.id());
+            request.setAttribute("requestUserId", user.id());
+            return true;
         } catch (AuthenticationServiceException ex) {
             throw ex;
         } catch (JwtException
@@ -115,6 +129,7 @@ public class JwtAuthenticationFilter extends OncePerRequestFilter {
                 | org.springframework.security.core.AuthenticationException ex) {
             SecurityContextHolder.clearContext();
             TenantContext.clear();
+            return false;
         }
     }
 }

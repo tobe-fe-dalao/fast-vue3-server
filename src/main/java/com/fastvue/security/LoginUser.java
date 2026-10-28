@@ -18,13 +18,26 @@ public record LoginUser(
         boolean enabled,
         List<String> roles,
         List<String> permissions,
-        Collection<? extends GrantedAuthority> authorities)
+        Collection<? extends GrantedAuthority> authorities,
+        long sessionVersion)
         implements UserDetails {
 
     public LoginUser {
         roles = List.copyOf(roles);
         permissions = List.copyOf(permissions);
         authorities = List.copyOf(authorities);
+    }
+
+    public LoginUser(
+            Long id,
+            Long tenantId,
+            String username,
+            String password,
+            boolean enabled,
+            List<String> roles,
+            List<String> permissions,
+            Collection<? extends GrantedAuthority> authorities) {
+        this(id, tenantId, username, password, enabled, roles, permissions, authorities, 0L);
     }
 
     public LoginUser(

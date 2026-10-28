@@ -103,6 +103,10 @@ public class ArticleService {
      */
     @Transactional
     public ArticleVO update(Long id, UpdateArticleRequest request) {
+        if (articleMapper.lockById(id) == null) {
+            throw new BusinessException(ErrorCode.ARTICLE_NOT_FOUND);
+        }
+        // Read after acquiring the row lock so omitted fields retain the latest committed values.
         ArticleEntity entity = articleMapper.selectById(id);
         if (entity == null) {
             throw new BusinessException(ErrorCode.ARTICLE_NOT_FOUND);

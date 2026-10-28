@@ -3,7 +3,9 @@ package com.fastvue.module.auth;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.options;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -22,9 +24,12 @@ import java.time.OffsetDateTime;
 import java.util.List;
 import org.junit.jupiter.api.DisplayName;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.webmvc.test.autoconfigure.WebMvcTest;
 import org.springframework.context.annotation.Import;
+import org.springframework.http.HttpHeaders;
 import org.springframework.security.core.userdetails.UserDetailsService;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
@@ -49,6 +54,17 @@ class AuthControllerWebTest extends com.fastvue.security.SecurityMvcTestSupport 
     @MockitoBean private RefreshTokenStore refreshTokenStore;
 
     @MockitoBean private UserDetailsService userDetailsService;
+
+    @ParameterizedTest
+    @ValueSource(strings = {"http://localhost:4181", "http://127.0.0.1:4181"})
+    void loginPreflightAllowsLocalDevelopmentOrigins(String origin) throws Exception {
+        mockMvc.perform(
+                        options("/api/v1/auth/login")
+                                .header(HttpHeaders.ORIGIN, origin)
+                                .header(HttpHeaders.ACCESS_CONTROL_REQUEST_METHOD, "POST"))
+                .andExpect(status().isOk())
+                .andExpect(header().string(HttpHeaders.ACCESS_CONTROL_ALLOW_ORIGIN, origin));
+    }
 
     @Test
     @DisplayName("未登录用户可以注册")

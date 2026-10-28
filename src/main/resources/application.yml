@@ -72,7 +72,7 @@ app:
     password: ${ADMIN_PASSWORD:}
     default-dev-password: admin123  # 仅供 dev 环境、且未配置 ADMIN_PASSWORD 时使用
   cors:
-    allowed-origin-patterns: ${CORS_ALLOWED_ORIGIN_PATTERNS:http://localhost:*}
+    allowed-origin-patterns: ${CORS_ALLOWED_ORIGIN_PATTERNS:http://localhost:[*],http://127.0.0.1:[*]}
   storage:
     local-root: ${FILE_STORAGE_ROOT:${java.io.tmpdir}/fast-vue3-server/uploads}
     public-base-url: ${FILE_PUBLIC_BASE_URL:/api/v1/files}

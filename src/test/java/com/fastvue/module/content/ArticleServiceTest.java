@@ -120,11 +120,15 @@ class ArticleServiceTest {
     @Test
     void absentUpdateFieldsKeepValuesAndEmptyListsClearThem() {
         var value = article(8L, null);
+        when(articles.lockById(8L)).thenReturn(8L);
         when(articles.selectById(8L)).thenReturn(value);
         var unchanged =
                 service.update(
                         8L,
                         new UpdateArticleRequest(null, null, null, null, null, null, null, null));
+        var order = inOrder(articles);
+        order.verify(articles).lockById(8L);
+        order.verify(articles).selectById(8L);
         assertThat(unchanged.title()).isEqualTo("Original");
         assertThat(unchanged.content()).containsExactly("old");
         when(categories.selectById(7L)).thenReturn(new CategoryEntity());
@@ -147,6 +151,7 @@ class ArticleServiceTest {
 
     @Test
     void missingCategoryOnUpdateDoesNotWrite() {
+        when(articles.lockById(8L)).thenReturn(8L);
         when(articles.selectById(8L)).thenReturn(article(8L, null));
         assertThatThrownBy(
                         () ->

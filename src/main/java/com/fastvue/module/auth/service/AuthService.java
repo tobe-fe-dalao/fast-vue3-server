@@ -77,9 +77,12 @@ public class AuthService {
             throw new BusinessException(ErrorCode.INTERNAL_ERROR);
         }
 
-        String accessToken = jwtTokenProvider.generateAccessToken(user.id(), user.getUsername());
+        String accessToken =
+                jwtTokenProvider.generateAccessToken(
+                        user.id(), user.getUsername(), user.sessionVersion());
         JwtTokenProvider.TokenPair refreshPair =
-                jwtTokenProvider.generateRefreshToken(user.id(), user.getUsername());
+                jwtTokenProvider.generateRefreshToken(
+                        user.id(), user.getUsername(), user.sessionVersion());
 
         refreshTokenStore.save(
                 user.id(),
@@ -108,9 +111,11 @@ public class AuthService {
         }
 
         Long userId;
+        long sessionVersion;
         try {
             userId = Long.valueOf(claims.getSubject());
-        } catch (IllegalArgumentException ex) {
+            sessionVersion = JwtTokenProvider.sessionVersion(claims);
+        } catch (JwtException | IllegalArgumentException ex) {
             throw new BusinessException(ErrorCode.INVALID_REFRESH_TOKEN);
         }
         String jti = claims.getId();
@@ -123,10 +128,13 @@ public class AuthService {
         tenantService.requireActive(tenantId);
         Long effectiveTenantId = tenantId;
         return TenantContext.runAs(
-                effectiveTenantId, false, () -> rotateRefreshToken(userId, jti, username));
+                effectiveTenantId,
+                false,
+                () -> rotateRefreshToken(userId, jti, username, sessionVersion));
     }
 
-    private TokenResponse rotateRefreshToken(Long userId, String jti, String username) {
+    private TokenResponse rotateRefreshToken(
+            Long userId, String jti, String username, long sessionVersion) {
 
         // 原子消费旧 Token：同一枚 Refresh Token 只能轮换一次。
         if (jti == null || username == null || !refreshTokenStore.consume(userId, jti, username)) {
@@ -137,14 +145,16 @@ public class AuthService {
         UserEntity user = userMapper.selectById(userId);
         if (user == null
                 || !"active".equals(user.getStatus())
-                || !username.equals(user.getUsername())) {
+                || !username.equals(user.getUsername())
+                || sessionVersion != user.getSessionVersion()) {
             throw new BusinessException(ErrorCode.INVALID_REFRESH_TOKEN);
         }
 
         // 轮换：旧 Refresh Token 已被消费，签发新的一对。
-        String accessToken = jwtTokenProvider.generateAccessToken(userId, user.getUsername());
+        String accessToken =
+                jwtTokenProvider.generateAccessToken(userId, user.getUsername(), sessionVersion);
         JwtTokenProvider.TokenPair newRefreshPair =
-                jwtTokenProvider.generateRefreshToken(userId, user.getUsername());
+                jwtTokenProvider.generateRefreshToken(userId, user.getUsername(), sessionVersion);
         refreshTokenStore.save(
                 userId,
                 newRefreshPair.jti(),

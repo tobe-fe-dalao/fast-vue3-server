@@ -22,6 +22,31 @@ class JwtTokenProviderTest {
     }
 
     @Test
+    void issuedTokensCarryTheAuthenticatedSessionVersionAndLegacyTokensDefaultToZero() {
+        TenantContext.set(7L, false);
+        assertThat(
+                        JwtTokenProvider.sessionVersion(
+                                tokens.parse(tokens.generateAccessToken(9L, "alice", 3L))))
+                .isEqualTo(3L);
+        assertThat(
+                        JwtTokenProvider.sessionVersion(
+                                tokens.parse(tokens.generateRefreshToken(9L, "alice", 3L).token())))
+                .isEqualTo(3L);
+        var legacy = Jwts.claims().build();
+        assertThat(JwtTokenProvider.sessionVersion(legacy)).isZero();
+        assertThatThrownBy(
+                        () ->
+                                JwtTokenProvider.sessionVersion(
+                                        Jwts.claims().add("sessionVersion", -1L).build()))
+                .isInstanceOf(JwtException.class);
+        assertThatThrownBy(
+                        () ->
+                                JwtTokenProvider.sessionVersion(
+                                        Jwts.claims().add("sessionVersion", "invalid").build()))
+                .isInstanceOf(JwtException.class);
+    }
+
+    @Test
     void tokensRequireIssuerAudienceExpiryAndTenant() {
         TenantContext.set(7L, false);
         assertThat(

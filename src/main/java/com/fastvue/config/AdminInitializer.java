@@ -64,6 +64,7 @@ public class AdminInitializer implements ApplicationRunner {
                                                     .eq(
                                                             UserEntity::getPassword,
                                                             admin.getPassword())
+                                                    .setSql("session_version = session_version + 1")
                                                     .set(
                                                             UserEntity::getPassword,
                                                             passwordEncoder.encode(configured)))

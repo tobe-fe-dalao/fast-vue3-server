@@ -73,8 +73,8 @@ class AuthServiceTest {
                 .thenReturn(
                         new UsernamePasswordAuthenticationToken(
                                 principal, null, principal.getAuthorities()));
-        when(jwtTokenProvider.generateAccessToken(1L, "admin")).thenReturn("access-token");
-        when(jwtTokenProvider.generateRefreshToken(1L, "admin"))
+        when(jwtTokenProvider.generateAccessToken(1L, "admin", 0L)).thenReturn("access-token");
+        when(jwtTokenProvider.generateRefreshToken(1L, "admin", 0L))
                 .thenReturn(new JwtTokenProvider.TokenPair("jti-1", "refresh-token"));
         when(jwtTokenProvider.accessTokenTtlSeconds()).thenReturn(7200L);
         when(jwtTokenProvider.refreshTokenTtlSeconds()).thenReturn(604800L);
@@ -170,5 +170,25 @@ class AuthServiceTest {
                 .extracting(e -> ((BusinessException) e).getErrorCode())
                 .isEqualTo(ErrorCode.INVALID_REFRESH_TOKEN);
         verify(jwtTokenProvider, never()).generateAccessToken(anyLong(), anyString());
+    }
+
+    @Test
+    void refreshRejectsTokensIssuedBeforePasswordChange() {
+        Claims claims = org.mockito.Mockito.mock(Claims.class);
+        when(jwtTokenProvider.parse("old-refresh")).thenReturn(claims);
+        when(claims.get("type")).thenReturn("refresh");
+        when(claims.getSubject()).thenReturn("1");
+        when(claims.getId()).thenReturn("old-jti");
+        when(claims.get("username", String.class)).thenReturn("admin");
+        when(refreshTokenStore.consume(1L, "old-jti", "admin")).thenReturn(true);
+        admin.setStatus("active");
+        admin.setSessionVersion(1L);
+        when(userMapper.selectById(1L)).thenReturn(admin);
+        assertThatThrownBy(() -> authService.refresh(new RefreshTokenRequest("old-refresh")))
+                .isInstanceOf(BusinessException.class)
+                .extracting(ex -> ((BusinessException) ex).getErrorCode())
+                .isEqualTo(ErrorCode.INVALID_REFRESH_TOKEN);
+        verify(jwtTokenProvider, never()).generateAccessToken(anyLong(), anyString(), anyLong());
+        verify(jwtTokenProvider, never()).generateRefreshToken(anyLong(), anyString(), anyLong());
     }
 }

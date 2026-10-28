@@ -24,7 +24,6 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.security.core.context.SecurityContextHolder;
-import org.springframework.security.core.userdetails.User;
 import org.springframework.security.core.userdetails.UserDetails;
 import org.springframework.security.core.userdetails.UserDetailsService;
 
@@ -66,7 +65,8 @@ class JwtAuthenticationFilterTest {
 
         assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
         verifyNoInteractions(userDetailsService);
-        verify(filterChain).doFilter(request, response);
+        assertThat(response.getStatus()).isEqualTo(401);
+        verifyNoInteractions(filterChain);
     }
 
     @Test
@@ -75,12 +75,19 @@ class JwtAuthenticationFilterTest {
         MockHttpServletRequest request = bearerRequest("access-token");
         MockHttpServletResponse response = new MockHttpServletResponse();
         UserDetails user =
-                User.withUsername("admin")
-                        .password("ignored")
-                        .authorities("analytics:view")
-                        .build();
+                new LoginUser(
+                        1L,
+                        1L,
+                        "admin",
+                        "ignored",
+                        true,
+                        java.util.List.of(),
+                        java.util.List.of(
+                                new org.springframework.security.core.authority
+                                        .SimpleGrantedAuthority("analytics:view")));
         when(jwtTokenProvider.parse("access-token")).thenReturn(claims);
         when(claims.get("type")).thenReturn("access");
+        when(claims.getSubject()).thenReturn("1");
         when(claims.get("tenantId", Long.class)).thenReturn(1L);
         when(claims.get("username", String.class)).thenReturn("admin");
         TenantEntity tenant = new TenantEntity();
@@ -121,7 +128,8 @@ class JwtAuthenticationFilterTest {
 
         assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
         verifyNoInteractions(userDetailsService);
-        verify(filterChain).doFilter(request, response);
+        assertThat(response.getStatus()).isEqualTo(401);
+        verifyNoInteractions(filterChain);
     }
 
     @Test
@@ -165,6 +173,7 @@ class JwtAuthenticationFilterTest {
     @Test
     void missingUserClearsTenantBeforePublicHandlerRuns() throws Exception {
         var request = bearerRequest("deleted-user");
+        var response = new MockHttpServletResponse();
         when(jwtTokenProvider.parse("deleted-user")).thenReturn(claims);
         when(claims.get("type")).thenReturn("access");
         when(claims.get("tenantId", Long.class)).thenReturn(9L);
@@ -177,13 +186,9 @@ class JwtAuthenticationFilterTest {
                 .thenThrow(
                         new org.springframework.security.core.userdetails.UsernameNotFoundException(
                                 "gone"));
-        filter.doFilterInternal(
-                request,
-                new MockHttpServletResponse(),
-                (req, res) -> {
-                    assertThat(TenantContext.tenantId()).isNull();
-                    assertThat(SecurityContextHolder.getContext().getAuthentication()).isNull();
-                });
+        filter.doFilterInternal(request, response, filterChain);
+        assertThat(response.getStatus()).isEqualTo(401);
+        verifyNoInteractions(filterChain);
         assertThat(TenantContext.tenantId()).isNull();
     }
 
@@ -263,6 +268,72 @@ class JwtAuthenticationFilterTest {
                 .isSameAs(failure);
         assertThat(response.getContentAsByteArray()).isEmpty();
         assertThat(TenantContext.tenantId()).isNull();
+    }
+
+    @Test
+    void invalidBearerIsRejectedBeforeAnAnonymousPublicHandlerRuns() throws Exception {
+        var request = bearerRequest("invalid");
+        request.setRequestURI("/api/v1/public/blog");
+        when(jwtTokenProvider.parse("invalid"))
+                .thenThrow(new io.jsonwebtoken.MalformedJwtException("invalid"));
+        var response = new MockHttpServletResponse();
+        filter.doFilterInternal(request, response, filterChain);
+        assertThat(response.getStatus()).isEqualTo(401);
+        assertThat(response.getHeader("WWW-Authenticate")).contains("Bearer", "invalid_token");
+        verifyNoInteractions(filterChain);
+    }
+
+    @org.junit.jupiter.params.ParameterizedTest
+    @org.junit.jupiter.params.provider.ValueSource(
+            strings = {
+                "Bearer",
+                "Bearer ",
+                "Bearer invalid",
+                "bearer invalid",
+                "bEaReR invalid",
+                "Basic abc"
+            })
+    void malformedAuthorizationCannotReachPublicHandlers(String header) throws Exception {
+        var request = new MockHttpServletRequest("GET", "/api/v1/public/blog");
+        request.addHeader("Authorization", header);
+        org.mockito.Mockito.lenient()
+                .when(jwtTokenProvider.parse("invalid"))
+                .thenThrow(new io.jsonwebtoken.MalformedJwtException("invalid"));
+        var response = new MockHttpServletResponse();
+        filter.doFilterInternal(request, response, filterChain);
+        assertThat(response.getStatus()).isEqualTo(401);
+        verifyNoInteractions(filterChain);
+    }
+
+    @Test
+    void olderSessionVersionCannotAuthenticate() throws Exception {
+        prepareAccessToken();
+        when(claims.getSubject()).thenReturn("1");
+        var user =
+                new LoginUser(
+                        1L,
+                        1L,
+                        "admin",
+                        "hash",
+                        true,
+                        java.util.List.of(),
+                        java.util.List.of(),
+                        java.util.List.of(),
+                        2L);
+        when(userDetailsService.loadUserByUsername("admin")).thenReturn(user);
+        var response = new MockHttpServletResponse();
+        filter.doFilterInternal(bearerRequest("access-token"), response, filterChain);
+        assertThat(response.getStatus()).isEqualTo(401);
+        verifyNoInteractions(filterChain);
+    }
+
+    @Test
+    void anonymousPublicRequestContinuesWithoutAuthentication() throws Exception {
+        var request = new MockHttpServletRequest("GET", "/api/v1/public/blog");
+        var response = new MockHttpServletResponse();
+        filter.doFilterInternal(request, response, filterChain);
+        verify(filterChain).doFilter(request, response);
+        verifyNoInteractions(jwtTokenProvider, userDetailsService, tenantMapper);
     }
 
     private void prepareAccessToken() {
